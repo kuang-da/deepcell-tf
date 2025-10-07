@@ -10,6 +10,23 @@ jupyterlab
 matplotlib
 deepcell-tracking~=0.6.5
 deepcell-toolbox>=0.12.1
-
 # Required for keras.utils.plot_model
 pydot>=1.4.2,<2
+# Customized by myself
+black
+imagecodecs
+# qupath export
+geopandas 
+rasterio 
+shapely
+fiona==1.9.6
+seaborn
+aicsimageio
+pint
+scanpy
+ruamel.yaml
+torch
+leidenalg
+python-dotenv
+openai
+pytest

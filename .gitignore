@@ -1,3 +1,16 @@
+notebooks/0-check_img.ipynb
+notebooks/1-preprocess.ipynb
+notebooks/applications/test-segmentation-1.ipynb
+notebooks/applications/test-segmentation-2.ipynb
+notebooks/applications/test-segmentation-3.ipynb
+notebooks/applications/test-segmentation-3.py
+notebooks/applications/test-segmentation-4-crop.ipynb
+notebooks/applications/test-segmentation-sample-root-2.ipynb
+notebooks/applications/test-segmentation-sample-root.ipynb
+notebooks/applications/test-segmentation-sample.ipynb
+notebooks/applications/test-segmentation.ipynb
+notebooks/applications/test.py
+notebooks/applications/Mesmer-Application.ipynb
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

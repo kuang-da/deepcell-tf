@@ -30,6 +30,8 @@ import logging
 import timeit
 
 import numpy as np
+import gc
+import psutil
 
 from deepcell_toolbox.utils import resize, tile_image, untile_image
 
@@ -63,15 +65,17 @@ class Application:
         ValueError: ``model_output_fn`` must be a callable function
     """
 
-    def __init__(self,
-                 model,
-                 model_image_shape=(128, 128, 1),
-                 model_mpp=0.65,
-                 preprocessing_fn=None,
-                 postprocessing_fn=None,
-                 format_model_output_fn=None,
-                 dataset_metadata=None,
-                 model_metadata=None):
+    def __init__(
+        self,
+        model,
+        model_image_shape=(128, 128, 1),
+        model_mpp=0.65,
+        preprocessing_fn=None,
+        postprocessing_fn=None,
+        format_model_output_fn=None,
+        dataset_metadata=None,
+        model_metadata=None,
+    ):
 
         self.model = model
 
@@ -89,14 +93,43 @@ class Application:
         self.model_metadata = model_metadata
 
         self.logger = logging.getLogger(self.__class__.__name__)
+        self.logger.info("The changes are added to the original code!")
 
         # Test that pre and post processing functions are callable
         if self.preprocessing_fn is not None and not callable(self.preprocessing_fn):
-            raise ValueError('Preprocessing_fn must be a callable function.')
+            raise ValueError("Preprocessing_fn must be a callable function.")
         if self.postprocessing_fn is not None and not callable(self.postprocessing_fn):
-            raise ValueError('Postprocessing_fn must be a callable function.')
-        if self.format_model_output_fn is not None and not callable(self.format_model_output_fn):
-            raise ValueError('Format_model_output_fn must be a callable function.')
+            raise ValueError("Postprocessing_fn must be a callable function.")
+        if self.format_model_output_fn is not None and not callable(
+            self.format_model_output_fn
+        ):
+            raise ValueError("Format_model_output_fn must be a callable function.")
+
+    def _log_memory_usage(self, stage_name):
+        """Log current memory usage for debugging purposes.
+        
+        Args:
+            stage_name (str): Name of the processing stage for identification.
+        """
+        try:
+            # Get process memory info
+            process = psutil.Process()
+            mem_info = process.memory_info()
+            mem_percent = process.memory_percent()
+            
+            # Get system memory info
+            sys_mem = psutil.virtual_memory()
+            
+            self.logger.debug(
+                f"[MEMORY] {stage_name}: "
+                f"Process RSS: {mem_info.rss / 1024**3:.2f} GB, "
+                f"Process VMS: {mem_info.vms / 1024**3:.2f} GB, "
+                f"Process %: {mem_percent:.1f}%, "
+                f"System Available: {sys_mem.available / 1024**3:.2f} GB "
+                f"({sys_mem.percent:.1f}% used)"
+            )
+        except Exception as e:
+            self.logger.debug(f"[MEMORY] Failed to log memory usage for {stage_name}: {e}")
 
     def predict(self, x):
         raise NotImplementedError
@@ -117,10 +150,9 @@ class Application:
         if image_mpp not in {None, self.model_mpp}:
             shape = image.shape
             scale_factor = image_mpp / self.model_mpp
-            new_shape = (int(shape[1] * scale_factor),
-                         int(shape[2] * scale_factor))
-            image = resize(image, new_shape, data_format='channels_last')
-            self.logger.debug('Resized input from %s to %s', shape, new_shape)
+            new_shape = (int(shape[1] * scale_factor), int(shape[2] * scale_factor))
+            image = resize(image, new_shape, data_format="channels_last")
+            self.logger.debug("Resized input from %s to %s", shape, new_shape)
 
         return image
 
@@ -135,20 +167,28 @@ class Application:
         Returns:
             numpy.array: The pre-processed ``image``.
         """
+        self._log_memory_usage("preprocess_start")
+        
         if self.preprocessing_fn is not None:
             t = timeit.default_timer()
-            self.logger.debug('Pre-processing data with %s and kwargs: %s',
-                              self.preprocessing_fn.__name__, kwargs)
+            self.logger.debug(
+                "Pre-processing data with %s and kwargs: %s",
+                self.preprocessing_fn.__name__,
+                kwargs,
+            )
 
             image = self.preprocessing_fn(image, **kwargs)
 
-            self.logger.debug('Pre-processed data with %s in %s s',
-                              self.preprocessing_fn.__name__,
-                              timeit.default_timer() - t)
+            self.logger.debug(
+                "Pre-processed data with %s in %s s",
+                self.preprocessing_fn.__name__,
+                timeit.default_timer() - t,
+            )
 
+        self._log_memory_usage("preprocess_end")
         return image
 
-    def _tile_input(self, image, pad_mode='constant'):
+    def _tile_input(self, image, pad_mode="constant"):
         """Tile the input image to match shape expected by model
         using the ``deepcell_toolbox`` function.
 
@@ -165,9 +205,13 @@ class Application:
             (numpy.array, dict): Tuple of tiled image and dict of tiling
             information.
         """
+        self._log_memory_usage("tiling_start")
+        
         if len(image.shape) != 4:
-            raise ValueError('deepcell_toolbox.tile_image only supports 4d images.'
-                             f'Image submitted for predict has {len(image.shape)} dimensions')
+            raise ValueError(
+                "deepcell_toolbox.tile_image only supports 4d images."
+                f"Image submitted for predict has {len(image.shape)} dimensions"
+            )
 
         # Check difference between input and model image size
         x_diff = image.shape[1] - self.model_image_shape[0]
@@ -177,19 +221,30 @@ class Application:
         if x_diff < 0 or y_diff < 0:
             # Calculate padding
             x_diff, y_diff = abs(x_diff), abs(y_diff)
-            x_pad = (x_diff // 2, x_diff // 2 + 1) if x_diff % 2 else (x_diff // 2, x_diff // 2)
-            y_pad = (y_diff // 2, y_diff // 2 + 1) if y_diff % 2 else (y_diff // 2, y_diff // 2)
+            x_pad = (
+                (x_diff // 2, x_diff // 2 + 1)
+                if x_diff % 2
+                else (x_diff // 2, x_diff // 2)
+            )
+            y_pad = (
+                (y_diff // 2, y_diff // 2 + 1)
+                if y_diff % 2
+                else (y_diff // 2, y_diff // 2)
+            )
 
-            tiles = np.pad(image, [(0, 0), x_pad, y_pad, (0, 0)], 'reflect')
-            tiles_info = {'padding': True,
-                          'x_pad': x_pad,
-                          'y_pad': y_pad}
+            tiles = np.pad(image, [(0, 0), x_pad, y_pad, (0, 0)], "reflect")
+            tiles_info = {"padding": True, "x_pad": x_pad, "y_pad": y_pad}
         # Otherwise tile images larger than model size
         else:
             # Tile images, needs 4d
-            tiles, tiles_info = tile_image(image, model_input_shape=self.model_image_shape,
-                                           stride_ratio=0.75, pad_mode=pad_mode)
+            tiles, tiles_info = tile_image(
+                image,
+                model_input_shape=self.model_image_shape,
+                stride_ratio=0.75,
+                pad_mode=pad_mode,
+            )
 
+        self._log_memory_usage("tiling_end")
         return tiles, tiles_info
 
     def _postprocess(self, image, **kwargs):
@@ -203,10 +258,15 @@ class Application:
         Returns:
             numpy.array: labeled image
         """
+        self._log_memory_usage("postprocess_start")
+        
         if self.postprocessing_fn is not None:
             t = timeit.default_timer()
-            self.logger.debug('Post-processing results with %s and kwargs: %s',
-                              self.postprocessing_fn.__name__, kwargs)
+            self.logger.debug(
+                "Post-processing results with %s and kwargs: %s",
+                self.postprocessing_fn.__name__,
+                kwargs,
+            )
 
             image = self.postprocessing_fn(image, **kwargs)
 
@@ -214,13 +274,16 @@ class Application:
             if len(image.shape) == self.required_rank - 1:
                 image = np.expand_dims(image, axis=-1)
 
-            self.logger.debug('Post-processed results with %s in %s s',
-                              self.postprocessing_fn.__name__,
-                              timeit.default_timer() - t)
+            self.logger.debug(
+                "Post-processed results with %s in %s s",
+                self.postprocessing_fn.__name__,
+                timeit.default_timer() - t,
+            )
 
         elif isinstance(image, list) and len(image) == 1:
             image = image[0]
 
+        self._log_memory_usage("postprocess_end")
         return image
 
     def _untile_output(self, output_tiles, tiles_info):
@@ -234,27 +297,53 @@ class Application:
         Returns:
             numpy.array or list: Array or list according to input with untiled images
         """
+        self._log_memory_usage("untile_start")
+        
         # If padding was used, remove padding
-        if tiles_info.get('padding', False):
+        if tiles_info.get("padding", False):
+
             def _process(im, tiles_info):
-                ((xl, xh), (yl, yh)) = tiles_info['x_pad'], tiles_info['y_pad']
+                ((xl, xh), (yl, yh)) = tiles_info["x_pad"], tiles_info["y_pad"]
                 # Edge-case: upper-bound == 0 - this can occur when only one of
                 # either X or Y is smaller than model_img_shape while the other
                 # is equal to model_image_shape.
                 xh = -xh if xh != 0 else None
                 yh = -yh if yh != 0 else None
                 return im[:, xl:xh, yl:yh, :]
+
         # Otherwise untile
         else:
+
             def _process(im, tiles_info):
-                out = untile_image(im, tiles_info, model_input_shape=self.model_image_shape)
+                out = untile_image(
+                    im, tiles_info, model_input_shape=self.model_image_shape
+                )
                 return out
 
+        # Handle multiple outputs
         if isinstance(output_tiles, list):
-            output_images = [_process(o, tiles_info) for o in output_tiles]
+            output_images = []
+            for i, o in enumerate(output_tiles):
+                out = _process(o, tiles_info)
+
+                # Memory-map each untiled result individually
+                output_mmap_path = f"/tmp/output_images_head{i}.dat"
+                mmap = np.memmap(
+                    output_mmap_path,
+                    dtype=out.dtype,
+                    mode="w+",
+                    shape=out.shape
+                )
+                mmap[:] = out[:]
+                output_images.append(mmap)
+
+                del o, out, mmap
+                gc.collect()
+
         else:
             output_images = _process(output_tiles, tiles_info)
 
+        self._log_memory_usage("untile_end")
         return output_images
 
     def _format_model_output(self, output_images):
@@ -302,9 +391,9 @@ class Application:
             if not same:
                 # Resize function only takes the x,y dimensions for shape
                 new_shape = original_shape[1:-1]
-                img = resize(img, new_shape,
-                             data_format='channels_last',
-                             labeled_image=True)
+                img = resize(
+                    img, new_shape, data_format="channels_last", labeled_image=True
+                )
             image[i] = img
 
         if len(image) == 1:
@@ -327,13 +416,16 @@ class Application:
         Returns:
             list: Model outputs
         """
+        self._log_memory_usage("batch_predict_start")
 
         # list to hold final output
         output_tiles = []
 
         # loop through each batch
         for i in range(0, tiles.shape[0], batch_size):
-            batch_inputs = tiles[i:i + batch_size, ...]
+            # self._log_memory_usage(f"batch_{i//batch_size + 1}_start")
+            
+            batch_inputs = tiles[i : i + batch_size, ...]
 
             batch_outputs = self.model.predict(batch_inputs, batch_size=batch_size)
 
@@ -351,13 +443,14 @@ class Application:
             for j, batch_out in enumerate(batch_outputs):
                 output_tiles[j][i:i + batch_size, ...] = batch_out
 
+            # self._log_memory_usage(f"batch_{i//batch_size + 1}_end")
+
+        self._log_memory_usage("batch_predict_end")
         return output_tiles
 
-    def _run_model(self,
-                   image,
-                   batch_size=4,
-                   pad_mode='constant',
-                   preprocess_kwargs={}):
+    def _run_model(
+        self, image, batch_size=4, pad_mode="constant", preprocess_kwargs={}
+    ):
         """Run the model to generate output probabilities on the data.
 
         Args:
@@ -370,33 +463,79 @@ class Application:
         Returns:
             numpy.array: Model outputs
         """
+        self.logger.info("The memmaps are added to the original code!")
+        self._log_memory_usage("run_model_start")
+
         # Preprocess image if function is defined
         image = self._preprocess(image, **preprocess_kwargs)
-
+        self.logger.debug("Preprocessing finished")
+        
         # Tile images, raises error if the image is not 4d
         tiles, tiles_info = self._tile_input(image, pad_mode=pad_mode)
+        self.logger.debug("Tiling finished")
+
+        # Memory-map the tiles to save memory
+        self._log_memory_usage("before_memory_mapping")
+        tiles_mmap_path = "/tmp/tiles.dat"
+        tiles_memmap = np.memmap(
+            tiles_mmap_path, dtype=tiles.dtype, mode="w+", shape=tiles.shape
+        )
+        tiles_memmap[:] = tiles[:]
+        del tiles  # Free memory
+        gc.collect()  # Force garbage collection
+        self.logger.debug("Memory-mapped tiles")
+        self._log_memory_usage("after_memory_mapping")
 
         # Run images through model
         t = timeit.default_timer()
-        output_tiles = self._batch_predict(tiles=tiles, batch_size=batch_size)
-        self.logger.debug('Model inference finished in %s s',
-                          timeit.default_timer() - t)
+        output_tiles = self._batch_predict(tiles=tiles_memmap, batch_size=batch_size)
+        del tiles_memmap  # Free memory
+        gc.collect()  # Force garbage collection
+        self.logger.debug(
+            "Model inference finished in %s s", timeit.default_timer() - t
+        )
+        self.logger.debug(f"Model output shape: {len(output_tiles)}")
+        self.logger.debug(f"Model output tile list shape: {output_tiles[0].shape}")
+        self._log_memory_usage("after_model_inference")
+
+        # Memory-map each output head individually
+        output_tiles_memmap = []
+        for i, arr in enumerate(output_tiles):
+            self.logger.debug(f"Allocating memmap for output {i} with shape {arr.shape} and dtype {arr.dtype}")
+            path = f"/tmp/output_tiles_head{i}.dat"
+            mmap = np.memmap(
+                path,
+                dtype=arr.dtype,
+                mode="w+",
+                shape=arr.shape
+            )
+            mmap[:] = arr[:]
+            output_tiles_memmap.append(mmap)
+        del output_tiles
+        gc.collect()
 
         # Untile images
-        output_images = self._untile_output(output_tiles, tiles_info)
-
+        output_images = self._untile_output(output_tiles_memmap, tiles_info)
+        del output_tiles_memmap  # Free memory
+        self.logger.debug("Untiling finished")
+        self._log_memory_usage("after_untiling")
+        
         # restructure outputs into a dict if function provided
         formatted_images = self._format_model_output(output_images)
-
+        self.logger.debug("Formatting finished")
+        self._log_memory_usage("run_model_end")
+        
         return formatted_images
 
-    def _predict_segmentation(self,
-                              image,
-                              batch_size=4,
-                              image_mpp=None,
-                              pad_mode='constant',
-                              preprocess_kwargs={},
-                              postprocess_kwargs={}):
+    def _predict_segmentation(
+        self,
+        image,
+        batch_size=4,
+        image_mpp=None,
+        pad_mode="constant",
+        preprocess_kwargs={},
+        postprocess_kwargs={},
+    ):
         """Generates a labeled image of the input running prediction with
         appropriate pre and post processing functions.
 
@@ -424,28 +563,40 @@ class Application:
         Returns:
             numpy.array: Labeled image
         """
+        self._log_memory_usage("predict_segmentation_start")
+        
         # Check input size of image
         if len(image.shape) != self.required_rank:
-            raise ValueError(f'Input data must have {self.required_rank} dimensions. '
-                             f'Input data only has {len(image.shape)} dimensions')
+            raise ValueError(
+                f"Input data must have {self.required_rank} dimensions. "
+                f"Input data only has {len(image.shape)} dimensions"
+            )
 
         if image.shape[-1] != self.required_channels:
-            raise ValueError(f'Input data must have {self.required_channels} channels. '
-                             f'Input data only has {image.shape[-1]} channels')
+            raise ValueError(
+                f"Input data must have {self.required_channels} channels. "
+                f"Input data only has {image.shape[-1]} channels"
+            )
 
         # Resize image, returns unmodified if appropriate
         resized_image = self._resize_input(image, image_mpp)
+        self._log_memory_usage("after_resize_input")
 
         # Generate model outputs
         output_images = self._run_model(
-            image=resized_image, batch_size=batch_size,
-            pad_mode=pad_mode, preprocess_kwargs=preprocess_kwargs
+            image=resized_image,
+            batch_size=batch_size,
+            pad_mode=pad_mode,
+            preprocess_kwargs=preprocess_kwargs,
         )
+        self._log_memory_usage("after_run_model")
 
         # Postprocess predictions to create label image
         label_image = self._postprocess(output_images, **postprocess_kwargs)
+        self._log_memory_usage("after_postprocess")
 
         # Resize label_image back to original resolution if necessary
         label_image = self._resize_output(label_image, image.shape)
+        self._log_memory_usage("predict_segmentation_end")
 
         return label_image

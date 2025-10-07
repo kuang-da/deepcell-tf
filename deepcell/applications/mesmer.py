@@ -37,7 +37,7 @@ from deepcell_toolbox.processing import histogram_normalization
 
 from deepcell.applications import Application
 from deepcell.utils import fetch_data, extract_archive
-
+import logging
 
 MODEL_KEY = 'models/MultiplexSegmentation-9.tar.gz'
 MODEL_NAME = 'MultiplexSegmentation'
@@ -97,8 +97,9 @@ def format_output_mesmer(output_list):
     return formatted_dict
 
 
-def mesmer_postprocess(model_output, compartment='whole-cell',
-                       whole_cell_kwargs=None, nuclear_kwargs=None):
+def mesmer_postprocess(model_output, compartment='whole-cell', 
+                       whole_cell_kwargs=None, nuclear_kwargs=None
+):
     """Postprocess Mesmer output to generate predictions for distinct cellular compartments
 
     Args:
@@ -120,7 +121,7 @@ def mesmer_postprocess(model_output, compartment='whole-cell',
     Raises:
         ValueError: for invalid compartment flag
     """
-
+    logging.info("Postprocessing Mesmer output...")
     valid_compartments = ['whole-cell', 'nuclear', 'both']
 
     if whole_cell_kwargs is None:
@@ -140,12 +141,16 @@ def mesmer_postprocess(model_output, compartment='whole-cell',
         label_images = deep_watershed(model_output['nuclear'],
                                       **nuclear_kwargs)
     elif compartment == 'both':
+        logging.info(
+            "Running deep watershed on both whole-cell and nuclear predictions"
+        )
         label_images_cell = deep_watershed(model_output['whole-cell'],
                                            **whole_cell_kwargs)
-
+        logging.info("Finished running deep watershed on whole-cell predictions")
+        logging.info("Running deep watershed on nuclear predictions")
         label_images_nucleus = deep_watershed(model_output['nuclear'],
                                               **nuclear_kwargs)
-
+        logging.info("Finished running deep watershed on nuclear predictions")
         label_images = np.concatenate([
             label_images_cell,
             label_images_nucleus
